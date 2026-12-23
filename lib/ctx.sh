@@ -183,7 +183,12 @@ fail_status() {
 # Checks the key and settles the project. Exits (through request_error) when
 # the key is missing, refused or for another project.
 resolve_project() {
-  if [[ -z ${CTX_API_KEY:-} ]]; then
+  # Trim surrounding whitespace, such as the newline a pasted secret often
+  # ends with. A key that is only whitespace counts as empty.
+  CTX_API_KEY=${CTX_API_KEY:-}
+  CTX_API_KEY=${CTX_API_KEY#"${CTX_API_KEY%%[![:space:]]*}"}
+  CTX_API_KEY=${CTX_API_KEY%"${CTX_API_KEY##*[![:space:]]}"}
+  if [[ -z $CTX_API_KEY ]]; then
     set_output skipped true
     set_output ok false
     if [[ $CTX_ON_ERROR == fail ]]; then

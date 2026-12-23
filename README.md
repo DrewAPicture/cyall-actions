@@ -53,7 +53,7 @@ Pass outputs to scripts through `env:`, as above, never by writing `${{ steps.x.
 
 | Input | Default | Description |
 | --- | --- | --- |
-| `api-key` | empty | The API key, from a secret. When it's empty the step is skipped with a notice (secrets aren't available to pull requests from forks), or fails if `on-error` is `fail`. |
+| `api-key` | empty | The API key, from a secret. Surrounding whitespace (such as a trailing newline from pasting) is trimmed. When it's empty the step is skipped with a notice (secrets aren't available to pull requests from forks), or fails if `on-error` is `fail`. |
 | `project` | from the key | The project key. When empty, it's looked up from the API key (needs ContextY'all 1.1.0 or later). When set and the key belongs to another project, the step stops with a clear error instead of a bare `404`. |
 | `host` | `https://contextyall.dev` | Base URL of the ContextY'all instance, with no path. Plain `http://` is only allowed for `localhost`, so the key never crosses a network unencrypted. |
 | `on-error` | `warn` | `warn`: a failed request becomes a warning annotation, `ok` is `false` and the step passes. `fail`: the step fails. Use `fail` when the job can't do anything useful without the entry. Bad inputs (such as `limit: 0`) always fail. |

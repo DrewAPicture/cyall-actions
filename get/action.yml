@@ -4,7 +4,7 @@ author: DrewAPicture
 
 inputs:
   api-key:
-    description: "ContextY'all API key with read access, from a secret. Empty skips the step (fork PRs get no secrets), or fails it when on-error is fail."
+    description: "ContextY'all API key with read access, from a secret. Surrounding whitespace is trimmed. Empty skips the step (fork PRs get no secrets), or fails it when on-error is fail."
     required: false
     default: ""
   project:
