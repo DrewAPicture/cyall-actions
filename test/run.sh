@@ -136,6 +136,11 @@ run get $'CTX_API_KEY=part-one\npart-two' CTX_KEY=roadmap
 check_log "multi-line key: first line masked" '^::add-mask::part-one$'
 check_log "multi-line key: second line masked" '^::add-mask::part-two$'
 check_no_log "multi-line key: never printed unmasked" '^part-two'
+run get $'CTX_API_KEY=  key-r\r\n' CTX_KEY=roadmap
+check "key with surrounding whitespace: trimmed" "$(out found)" true
+check_log "key with surrounding whitespace: trimmed mask" '^::add-mask::key-r$'
+run get $'CTX_API_KEY= \n\t' CTX_KEY=roadmap
+check "whitespace-only key: skipped" "$(out skipped)" true
 run get CTX_API_KEY=pct%0Akey CTX_KEY=roadmap
 check_log "key with %: mask escaped" '^::add-mask::pct%250Akey$'
 
