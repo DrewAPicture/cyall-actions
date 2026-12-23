@@ -1,0 +1,91 @@
+name: ContextY'all list
+description: List entries in a ContextY'all project, optionally under a key prefix.
+author: DrewAPicture
+
+inputs:
+  api-key:
+    description: "ContextY'all API key with read access, from a secret. Empty skips the step (fork PRs get no secrets), or fails it when on-error is fail."
+    required: false
+    default: ""
+  project:
+    description: "Project key. Empty fills it in from the API key (GET /v1/whoami, ContextY'all 1.1.0 or later)."
+    required: false
+    default: ""
+  host:
+    description: "Base URL of the ContextY'all instance. Plain http:// is only allowed for localhost."
+    required: false
+    default: https://contextyall.dev
+  prefix:
+    description: "Only list keys that start with this, for example prs/. Empty lists the whole project."
+    required: false
+    default: ""
+  after:
+    description: "Start after this key, to continue from an earlier run's next output."
+    required: false
+    default: ""
+  limit:
+    description: "Entries per request, 1 to 1000."
+    required: false
+    default: "100"
+  all:
+    description: "true keeps requesting pages until the end (or max-items). false stops after one page."
+    required: false
+    default: "false"
+  max-items:
+    description: "Stop after this many entries, so a large project can't run the step for minutes."
+    required: false
+    default: "1000"
+  to-file:
+    description: "Write every listed entry's metadata (key, contentType, version, etag, createdAt, updatedAt, size) to this path as a JSON array."
+    required: false
+    default: ""
+  on-error:
+    description: "warn: an error is a warning annotation, ok is false and the step passes. fail: an error fails the step."
+    required: false
+    default: warn
+  retries:
+    description: "Retries on network errors, HTTP 429 and 5xx, with backoff. Never on other 4xx."
+    required: false
+    default: "3"
+
+outputs:
+  ok:
+    description: "true when the listing worked."
+    value: ${{ steps.run.outputs.ok }}
+  skipped:
+    description: "true when the step did nothing because api-key was empty."
+    value: ${{ steps.run.outputs.skipped }}
+  project:
+    description: "The project that was listed."
+    value: ${{ steps.run.outputs.project }}
+  count:
+    description: "Number of entries listed."
+    value: ${{ steps.run.outputs.count }}
+  keys:
+    description: "JSON array of the listed keys. Empty when it would be over 64 KB; use to-file then."
+    value: ${{ steps.run.outputs.keys }}
+  next:
+    description: "When there are more entries than were listed, the key to continue after: pass it as after, with the same prefix. Empty at the end."
+    value: ${{ steps.run.outputs.next }}
+  path:
+    description: "The file written, when to-file is set."
+    value: ${{ steps.run.outputs.path }}
+
+runs:
+  using: composite
+  steps:
+    - id: run
+      shell: bash
+      env:
+        CTX_API_KEY: ${{ inputs.api-key }}
+        CTX_PROJECT: ${{ inputs.project }}
+        CTX_HOST: ${{ inputs.host }}
+        CTX_PREFIX: ${{ inputs.prefix }}
+        CTX_AFTER: ${{ inputs.after }}
+        CTX_LIMIT: ${{ inputs.limit }}
+        CTX_ALL: ${{ inputs.all }}
+        CTX_MAX_ITEMS: ${{ inputs.max-items }}
+        CTX_TO_FILE: ${{ inputs.to-file }}
+        CTX_ON_ERROR: ${{ inputs.on-error }}
+        CTX_RETRIES: ${{ inputs.retries }}
+      run: '"$GITHUB_ACTION_PATH/../lib/ctx.sh" list'

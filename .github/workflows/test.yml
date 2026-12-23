@@ -1,0 +1,290 @@
+name: Test
+
+# Two kinds of test, neither of which touches a live ContextY'all:
+#   script:      test/run.sh runs lib/ctx.sh against test/mock-server.mjs, on
+#                Linux and macOS. Covers retries, errors and edge cases.
+#   integration: boots a real ContextY'all (pinned release) against a
+#                throwaway MySQL, seeds it through the admin API, and runs the
+#                get and list actions as a caller would, with uses: ./get.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  script:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: test/run.sh
+
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mysql:
+        # Docker Hub rate-limits anonymous pulls from shared runners; ECR Public mirrors the official image.
+        image: public.ecr.aws/docker/library/mysql:8.4
+        env:
+          MYSQL_DATABASE: contextyall
+          MYSQL_USER: ctx
+          MYSQL_PASSWORD: ctx
+          MYSQL_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    env:
+      CTX_HOST: http://localhost:3000
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out ContextY'all
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: DrewAPicture/contextyall
+          ref: 2008baa8d9140986b9a0d73cc378a4d11826f199 # 1.1.0
+          path: .server
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: .server/package-lock.json
+
+      - name: Build ContextY'all
+        working-directory: .server
+        run: |
+          npm ci
+          npm run build
+
+      - name: Start ContextY'all
+        working-directory: .server
+        env:
+          PORT: "3000"
+          DB_HOST: 127.0.0.1
+          DB_PORT: "3306"
+          DB_NAME: contextyall
+          DB_USER: ctx
+          DB_PASSWORD: ctx
+          # The service's certificate is self-signed.
+          DB_SSL: required
+        run: |
+          token=$(openssl rand -hex 32)
+          echo "::add-mask::$token"
+          echo "ADMIN_TOKEN=$token" >>"$GITHUB_ENV"
+          ADMIN_TOKEN=$token nohup npm start >"$RUNNER_TEMP/server.log" 2>&1 &
+          for _ in $(seq 60); do
+            if curl -fsS "$CTX_HOST/health" >/dev/null 2>&1; then exit 0; fi
+            sleep 1
+          done
+          echo "::error::ContextY'all didn't become healthy."
+          cat "$RUNNER_TEMP/server.log"
+          exit 1
+
+      - name: Seed projects, keys and entries
+        run: |
+          set -euo pipefail
+          admin() {
+            curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' "$@"
+          }
+          new_key() { # project access name -> token
+            admin -d "$(jq -nc --arg n "$3" --arg a "$2" '{name: $n, kind: "consumer", access: $a}')" \
+              "$CTX_HOST/v1/admin/projects/$1/keys" | jq -r '.token'
+          }
+          admin -d '{"projectKey":"demo"}' "$CTX_HOST/v1/admin/projects" >/dev/null
+          admin -d '{"projectKey":"other"}' "$CTX_HOST/v1/admin/projects" >/dev/null
+          rw=$(new_key demo rw seed)
+          r=$(new_key demo r reader)
+          w=$(new_key demo w writer)
+          other=$(new_key other r other)
+          revoked_json=$(admin -d '{"name":"revoked","kind":"consumer","access":"r"}' "$CTX_HOST/v1/admin/projects/demo/keys")
+          revoked=$(jq -r '.token' <<<"$revoked_json")
+          admin -X POST "$CTX_HOST/v1/admin/keys/$(jq -r '.key.id' <<<"$revoked_json")/revoke" >/dev/null
+          for k in "$rw" "$r" "$w" "$other" "$revoked"; do echo "::add-mask::$k"; done
+          {
+            echo "KEY_R=$r"
+            echo "KEY_W=$w"
+            echo "KEY_OTHER=$other"
+            echo "KEY_REVOKED=$revoked"
+          } >>"$GITHUB_ENV"
+
+          put() { # key content-type body
+            curl -fsS -X PUT -H "Authorization: Bearer $rw" -H "Content-Type: $2" --data-binary "$3" \
+              "$CTX_HOST/v1/projects/demo/entries/$1" >/dev/null
+          }
+          put roadmap 'text/markdown; charset=utf-8' $'# Roadmap\n\n- Ship get and list\n'
+          for n in 1 2 3 4 5; do
+            put "prs/$n" application/json "{\"number\":$n,\"status\":\"$( ((n % 2)) && echo open || echo merged)\"}"
+          done
+          put big 'text/plain; charset=utf-8' "$(head -c 70000 /dev/zero | tr '\0' x)"
+
+      # --- get ---------------------------------------------------------------
+
+      - id: get
+        uses: ./get
+        with:
+          api-key: ${{ env.KEY_R }}
+          host: ${{ env.CTX_HOST }}
+          key: roadmap
+          on-error: fail
+      - id: get-select
+        uses: ./get
+        with:
+          api-key: ${{ env.KEY_R }}
+          host: ${{ env.CTX_HOST }}
+          project: demo
+          key: prs/2
+          select: .status
+          on-error: fail
+      - id: get-file
+        uses: ./get
+        with:
+          api-key: ${{ env.KEY_R }}
+          host: ${{ env.CTX_HOST }}
+          key: big
+          to-file: ${{ runner.temp }}/ctx/big.txt
+          on-error: fail
+      - id: get-missing
+        uses: ./get
+        with:
+          api-key: ${{ env.KEY_R }}
+          host: ${{ env.CTX_HOST }}
+          key: nope
+          on-error: fail
+      - id: get-other
+        uses: ./get
+        with:
+          api-key: ${{ env.KEY_OTHER }}
+          host: ${{ env.CTX_HOST }}
+          project: demo
+          key: roadmap
+      - id: get-revoked
+        uses: ./get
+        with:
+          api-key: ${{ env.KEY_REVOKED }}
+          host: ${{ env.CTX_HOST }}
+          key: roadmap
+      - id: get-write-only
+        uses: ./get
+        with:
+          api-key: ${{ env.KEY_W }}
+          host: ${{ env.CTX_HOST }}
+          key: roadmap
+      - id: get-skip
+        uses: ./get
+        with:
+          api-key: ""
+          host: ${{ env.CTX_HOST }}
+          key: roadmap
+
+      # --- list --------------------------------------------------------------
+
+      - id: list
+        uses: ./list
+        with:
+          api-key: ${{ env.KEY_R }}
+          host: ${{ env.CTX_HOST }}
+          prefix: prs/
+          limit: "2"
+          all: "true"
+          to-file: ${{ runner.temp }}/ctx/prs.json
+          on-error: fail
+      - id: list-page
+        uses: ./list
+        with:
+          api-key: ${{ env.KEY_R }}
+          host: ${{ env.CTX_HOST }}
+          prefix: prs/
+          limit: "2"
+          on-error: fail
+      - id: list-after
+        uses: ./list
+        with:
+          api-key: ${{ env.KEY_R }}
+          host: ${{ env.CTX_HOST }}
+          prefix: prs/
+          after: ${{ steps.list-page.outputs.next }}
+          max-items: "2"
+          on-error: fail
+
+      - name: Check outputs
+        env:
+          GET_OK: ${{ steps.get.outputs.ok }}
+          GET_FOUND: ${{ steps.get.outputs.found }}
+          GET_PROJECT: ${{ steps.get.outputs.project }}
+          GET_VALUE: ${{ steps.get.outputs.value }}
+          GET_ETAG: ${{ steps.get.outputs.etag }}
+          GET_TYPE: ${{ steps.get.outputs.content-type }}
+          SELECTED: ${{ steps.get-select.outputs.selected }}
+          FILE_PATH: ${{ steps.get-file.outputs.path }}
+          FILE_SIZE: ${{ steps.get-file.outputs.size }}
+          MISSING_OK: ${{ steps.get-missing.outputs.ok }}
+          MISSING_FOUND: ${{ steps.get-missing.outputs.found }}
+          OTHER_OK: ${{ steps.get-other.outputs.ok }}
+          REVOKED_OK: ${{ steps.get-revoked.outputs.ok }}
+          WRITE_ONLY_OK: ${{ steps.get-write-only.outputs.ok }}
+          SKIP_SKIPPED: ${{ steps.get-skip.outputs.skipped }}
+          LIST_COUNT: ${{ steps.list.outputs.count }}
+          LIST_KEYS: ${{ steps.list.outputs.keys }}
+          LIST_NEXT: ${{ steps.list.outputs.next }}
+          LIST_PATH: ${{ steps.list.outputs.path }}
+          PAGE_NEXT: ${{ steps.list-page.outputs.next }}
+          AFTER_KEYS: ${{ steps.list-after.outputs.keys }}
+          AFTER_NEXT: ${{ steps.list-after.outputs.next }}
+        run: |
+          fail=0
+          check() {
+            if [[ $2 == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: want '$3', got '$2'"; fail=1; fi
+          }
+          check "get ok" "$GET_OK" true
+          check "get found" "$GET_FOUND" true
+          check "get project from whoami" "$GET_PROJECT" demo
+          check "get value" "$GET_VALUE" $'# Roadmap\n\n- Ship get and list'
+          if [[ $GET_ETAG =~ ^\"[0-9]+-v1\"$ ]]; then echo "ok   get etag"; else echo "FAIL get etag: $GET_ETAG"; fail=1; fi
+          check "get content-type" "$GET_TYPE" 'text/markdown; charset=utf-8'
+          check "get select" "$SELECTED" merged
+          check "get to-file size" "$FILE_SIZE" 70000
+          check "get to-file contents" "$(wc -c <"$FILE_PATH" | tr -d ' ')" 70000
+          check "get missing ok" "$MISSING_OK" true
+          check "get missing found" "$MISSING_FOUND" false
+          check "get other project" "$OTHER_OK" false
+          check "get revoked key" "$REVOKED_OK" false
+          check "get write-only key" "$WRITE_ONLY_OK" false
+          check "get empty key skipped" "$SKIP_SKIPPED" true
+          check "list all count" "$LIST_COUNT" 5
+          check "list all keys" "$LIST_KEYS" '["prs/1","prs/2","prs/3","prs/4","prs/5"]'
+          check "list all next" "$LIST_NEXT" ""
+          check "list to-file" "$(jq -c 'map(.key)' "$LIST_PATH")" "$LIST_KEYS"
+          check "list one page next" "$PAGE_NEXT" prs/2
+          check "list after keys" "$AFTER_KEYS" '["prs/3","prs/4"]'
+          check "list after next" "$AFTER_NEXT" prs/4
+          exit "$fail"
+
+      - name: Server log
+        if: failure()
+        run: cat "$RUNNER_TEMP/server.log"

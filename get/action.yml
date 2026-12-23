@@ -1,0 +1,94 @@
+name: ContextY'all get
+description: Read one entry from a ContextY'all project.
+author: DrewAPicture
+
+inputs:
+  api-key:
+    description: "ContextY'all API key with read access, from a secret. Empty skips the step (fork PRs get no secrets), or fails it when on-error is fail."
+    required: false
+    default: ""
+  project:
+    description: "Project key. Empty fills it in from the API key (GET /v1/whoami, ContextY'all 1.1.0 or later)."
+    required: false
+    default: ""
+  host:
+    description: "Base URL of the ContextY'all instance. Plain http:// is only allowed for localhost."
+    required: false
+    default: https://contextyall.dev
+  key:
+    description: "Entry key, for example roadmap or prs/42."
+    required: true
+  to-file:
+    description: "Write the entry's body to this path instead of the value output. Parent folders are created."
+    required: false
+    default: ""
+  meta:
+    description: "true reads the JSON envelope (?meta=1) with version and timestamps instead of the raw body."
+    required: false
+    default: "false"
+  select:
+    description: "A jq filter to run on a JSON body, for example .status. A string result is output as is; anything else as compact JSON."
+    required: false
+    default: ""
+  require:
+    description: "true treats a missing entry as an error (on-error then decides). By default a missing entry sets found to false and the step passes."
+    required: false
+    default: "false"
+  on-error:
+    description: "warn: an error is a warning annotation, ok is false and the step passes. fail: an error fails the step."
+    required: false
+    default: warn
+  retries:
+    description: "Retries on network errors, HTTP 429 and 5xx, with backoff. Never on other 4xx."
+    required: false
+    default: "3"
+
+outputs:
+  ok:
+    description: "true when the read worked. A missing entry still counts, unless require is true."
+    value: ${{ steps.run.outputs.ok }}
+  skipped:
+    description: "true when the step did nothing because api-key was empty."
+    value: ${{ steps.run.outputs.skipped }}
+  found:
+    description: "true when the entry exists."
+    value: ${{ steps.run.outputs.found }}
+  project:
+    description: "The project that was read."
+    value: ${{ steps.run.outputs.project }}
+  etag:
+    description: "The entry's ETag."
+    value: ${{ steps.run.outputs.etag }}
+  content-type:
+    description: "The entry's Content-Type."
+    value: ${{ steps.run.outputs.content-type }}
+  size:
+    description: "Size of the body read, in bytes."
+    value: ${{ steps.run.outputs.size }}
+  value:
+    description: "The body, when to-file is empty and the body is at most 64 KB. Trailing newlines are dropped."
+    value: ${{ steps.run.outputs.value }}
+  path:
+    description: "The file written, when to-file is set."
+    value: ${{ steps.run.outputs.path }}
+  selected:
+    description: "The select filter's result, when select is set and the result is at most 64 KB."
+    value: ${{ steps.run.outputs.selected }}
+
+runs:
+  using: composite
+  steps:
+    - id: run
+      shell: bash
+      env:
+        CTX_API_KEY: ${{ inputs.api-key }}
+        CTX_PROJECT: ${{ inputs.project }}
+        CTX_HOST: ${{ inputs.host }}
+        CTX_KEY: ${{ inputs.key }}
+        CTX_TO_FILE: ${{ inputs.to-file }}
+        CTX_META: ${{ inputs.meta }}
+        CTX_SELECT: ${{ inputs.select }}
+        CTX_REQUIRE: ${{ inputs.require }}
+        CTX_ON_ERROR: ${{ inputs.on-error }}
+        CTX_RETRIES: ${{ inputs.retries }}
+      run: '"$GITHUB_ACTION_PATH/../lib/ctx.sh" get'
