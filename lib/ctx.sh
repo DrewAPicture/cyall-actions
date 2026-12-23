@@ -12,7 +12,7 @@ set -euo pipefail
 MAX_OUTPUT_BYTES=65536
 CURL_MAX_BYTES=104857600
 
-tmp=$(mktemp -d)
+tmp=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/ctx.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 
 # --- output and annotation helpers ------------------------------------------
@@ -198,7 +198,7 @@ resolve_project() {
   local line
   while IFS= read -r line || [[ -n $line ]]; do
     line=${line%$'\r'}
-    if [[ -n $line ]]; then echo "::add-mask::$line"; fi
+    if [[ -n $line ]]; then echo "::add-mask::$(escape_cmd "$line")"; fi
   done <<<"$CTX_API_KEY"
 
   request /v1/whoami

@@ -136,6 +136,8 @@ run get $'CTX_API_KEY=part-one\npart-two' CTX_KEY=roadmap
 check_log "multi-line key: first line masked" '^::add-mask::part-one$'
 check_log "multi-line key: second line masked" '^::add-mask::part-two$'
 check_no_log "multi-line key: never printed unmasked" '^part-two'
+run get CTX_API_KEY=pct%0Akey CTX_KEY=roadmap
+check_log "key with %: mask escaped" '^::add-mask::pct%250Akey$'
 
 run get CTX_API_KEY=key-r CTX_KEY=prs/../roadmap
 check "get dot segments: not resolved by curl" "$(out found)" false
