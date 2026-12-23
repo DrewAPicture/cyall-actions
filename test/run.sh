@@ -127,6 +127,16 @@ check "get meta: version" "$(out selected)" 1
 run get CTX_API_KEY=key-r "CTX_KEY=spaced key/50% off"
 check "get: key with spaces and %" "$(out value)" '"quoted string"'
 
+# shellcheck disable=SC2016 # a jq expression, not a shell one
+run get CTX_API_KEY=key-r CTX_KEY=prs/1 'CTX_SELECT=$ENV.CTX_API_KEY'
+check "get select: no API key in \$ENV" "$(out selected)" null
+run get CTX_API_KEY=key-r $'CTX_KEY=missing\n::warning::injected'
+check_no_log "get: key with a newline can't start a command" '^::warning::injected'
+run get $'CTX_API_KEY=part-one\npart-two' CTX_KEY=roadmap
+check_log "multi-line key: first line masked" '^::add-mask::part-one$'
+check_log "multi-line key: second line masked" '^::add-mask::part-two$'
+check_no_log "multi-line key: never printed unmasked" '^part-two'
+
 run get CTX_API_KEY=key-r CTX_KEY=prs/../roadmap
 check "get dot segments: not resolved by curl" "$(out found)" false
 run get CTX_API_KEY=key-r CTX_KEY=dots/.

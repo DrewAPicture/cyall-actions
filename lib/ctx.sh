@@ -27,6 +27,9 @@ escape_cmd() {
   printf '%s' "$s"
 }
 
+# A plain log line. Escaped like an annotation, so a key or a server value
+# with a newline in it can't start a workflow command on a line of its own.
+info() { printf '%s\n' "$(escape_cmd "$1")"; }
 notice() { echo "::notice::$(escape_cmd "$1")"; }
 warning() { echo "::warning::$(escape_cmd "$1")"; }
 
@@ -187,7 +190,13 @@ resolve_project() {
     notice "Skipped: api-key is empty. On a pull request from a fork, secrets aren't available."
     exit 0
   fi
-  echo "::add-mask::$CTX_API_KEY"
+  # Mask each line on its own: one ::add-mask:: for a key with a newline in
+  # it would end at the newline and print the rest of the key.
+  local line
+  while IFS= read -r line || [[ -n $line ]]; do
+    line=${line%$'\r'}
+    if [[ -n $line ]]; then echo "::add-mask::$line"; fi
+  done <<<"$CTX_API_KEY"
 
   request /v1/whoami
   if [[ $STATUS == 200 ]]; then
@@ -247,7 +256,7 @@ cmd_get() {
       if [[ $CTX_REQUIRE == true ]]; then
         request_error "Entry '$CTX_KEY' was not found in project '$CTX_PROJECT'."
       fi
-      echo "Entry '$CTX_KEY' was not found."
+      info "Entry '$CTX_KEY' was not found."
       set_output ok true
       return 0
     fi
@@ -267,8 +276,9 @@ cmd_get() {
 
   if [[ -n ${CTX_SELECT:-} ]]; then
     local selected
-    # jq's error text can quote the body, so it's never printed.
-    if ! selected=$(jq -r "[$CTX_SELECT] | if length == 1 then (.[0] | if type == \"string\" then . else tojson end) else tojson end" "$tmp/body" 2>/dev/null); then
+    # jq's error text can quote the body, so it's never printed. The filter
+    # runs without the API key in its environment, out of reach of $ENV.
+    if ! selected=$(env -u CTX_API_KEY jq -r "[$CTX_SELECT] | if length == 1 then (.[0] | if type == \"string\" then . else tojson end) else tojson end" "$tmp/body" 2>/dev/null); then
       request_error "select failed on '$CTX_KEY': the body isn't JSON, the filter is invalid, or it failed on this body."
     fi
     if ((${#selected} > MAX_OUTPUT_BYTES)); then
@@ -288,7 +298,7 @@ cmd_get() {
     set_output value "$(cat "$tmp/body")"
   fi
 
-  echo "Read '$CTX_KEY' ($size bytes, $content_type)."
+  info "Read '$CTX_KEY' ($size bytes, $content_type)."
   set_output ok true
 }
 
@@ -357,7 +367,7 @@ cmd_list() {
   local summary="Listed $count entries"
   if [[ -n ${CTX_PREFIX:-} ]]; then summary+=" under '$CTX_PREFIX'"; fi
   if [[ -n $next ]]; then summary+=" (more after '$next')"; fi
-  echo "$summary."
+  info "$summary."
   set_output ok true
 }
 
