@@ -173,6 +173,9 @@ check "get retries 503: value" "$(out value)" "flaky ok"
 check_log "get retries 503: logged" 'retrying in 1s'
 run get CTX_API_KEY=key-r CTX_KEY=limited
 check "get retries 429: value" "$(out value)" "limited ok"
+run get CTX_API_KEY=key-r CTX_KEY=hugewait CTX_RETRIES=1
+check "get huge Retry-After: value" "$(out value)" "hugewait ok"
+check_log "get huge Retry-After: ignored" 'retrying in 1s'
 run get CTX_API_KEY=key-r CTX_KEY=broken CTX_RETRIES=1
 check "get 500: ok" "$(out ok)" false
 check_log "get 500: warns" '^::warning::The server failed'
@@ -256,6 +259,10 @@ run list CTX_API_KEY=key-r CTX_PREFIX=prs/ CTX_LIMIT=2 CTX_ALL=true CTX_MAX_ITEM
 check "list max-items: count" "$(out count)" 3
 check "list max-items: next" "$(out next)" prs/3
 check_log "list max-items: warns" '^::warning::Stopped at max-items'
+
+run list CTX_API_KEY=key-r CTX_PREFIX=stuck/ CTX_ALL=true
+check "list empty page with next: ok" "$(out ok)" false
+check_log "list empty page with next: warns" '^::warning::.*no entries but says there are more'
 
 run list CTX_API_KEY=key-r CTX_PREFIX=prs/ CTX_TO_FILE="$work/list/prs.json"
 check "list to-file: length" "$(jq length "$work/list/prs.json")" 5

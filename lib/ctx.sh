@@ -136,7 +136,9 @@ request() {
     if [[ $STATUS == 429 ]]; then
       local ra
       ra=$(header retry-after)
-      if [[ $ra =~ ^[0-9]+$ ]] && ((ra <= 30)); then wait=$ra; fi
+      # At most two digits: a longer number could wrap around in bash
+      # arithmetic and pass the check, then sleep for hours.
+      if [[ $ra =~ ^[0-9]{1,2}$ ]] && ((10#$ra <= 30)); then wait=$((10#$ra)); fi
     fi
     echo "Request got ${STATUS/#000/no response}; retrying in ${wait}s ($attempt of $CTX_RETRIES)."
     sleep "$wait"
@@ -337,10 +339,16 @@ cmd_list() {
 
     jq -s '.[0] + .[1].entries' "$tmp/all" "$tmp/body" >"$tmp/all.new"
     mv "$tmp/all.new" "$tmp/all"
+    local before=$count
     count=$(jq 'length' "$tmp/all")
     next=$(jq -r '.next // empty' "$tmp/body")
 
     [[ -n $next && $CTX_ALL == true ]] || break
+    # A page that adds nothing but still points to a next page would loop
+    # forever (max-items only stops a list that grows).
+    if ((count == before)); then
+      request_error "The server's list answer has no entries but says there are more; stopped to avoid looping."
+    fi
     if ((count >= CTX_MAX_ITEMS)); then
       warning "Stopped at max-items ($CTX_MAX_ITEMS); there are more entries. Continue after the next output."
       break

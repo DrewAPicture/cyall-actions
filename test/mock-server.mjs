@@ -26,7 +26,7 @@ put('big', 'text/plain; charset=utf-8', 'x'.repeat(70000));
 put('spaced key/50% off', 'application/json', '"quoted string"');
 put('dots/.', 'text/plain; charset=utf-8', 'dot ok');
 put('notes', 'text/plain; charset=utf-8', '::error::not a real error\nsecond line\n');
-for (const k of ['flaky', 'limited', 'broken']) put(k, 'text/plain; charset=utf-8', `${k} ok`);
+for (const k of ['flaky', 'limited', 'hugewait', 'broken']) put(k, 'text/plain; charset=utf-8', `${k} ok`);
 
 const hits = new Map();
 function hit(key) {
@@ -69,6 +69,8 @@ const server = http.createServer((req, res) => {
 
   if (!m[2]) {
     const prefix = url.searchParams.get('prefix') || '';
+    // A broken server that says there's more but sends nothing.
+    if (prefix === 'stuck/') return send(res, 200, { entries: [], next: 'stuck/x' });
     const after = url.searchParams.get('after') || '';
     const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 100, 1), 1000);
     const all = project === 'demo' ? [...entries.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)) : [];
@@ -81,6 +83,7 @@ const server = http.createServer((req, res) => {
   const e = project === 'demo' && entries.get(entryKey);
   if (entryKey === 'flaky' && hit('flaky') === 1) return send(res, 503, { error: 'internal_error' });
   if (entryKey === 'limited' && hit('limited') === 1) return send(res, 429, { error: 'rate_limited' }, { 'Retry-After': '1' });
+  if (entryKey === 'hugewait' && hit('hugewait') === 1) return send(res, 429, { error: 'rate_limited' }, { 'Retry-After': '18446744073709551615' });
   if (entryKey === 'broken') return send(res, 500, { error: 'internal_error' });
   if (!e) return send(res, 404, { error: 'not_found' });
 
