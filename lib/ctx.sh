@@ -98,8 +98,10 @@ check_common() {
 # --- HTTP -----------------------------------------------------------------------
 
 # Percent-encode each /-separated segment of an entry key, keeping the slashes.
+# Dots are encoded too: curl would otherwise resolve a "." or ".." segment
+# and read a different path (a/../roadmap would read roadmap).
 encode_key() {
-  jq -rn --arg k "$1" '$k | split("/") | map(@uri) | join("/")'
+  jq -rn --arg k "$1" '$k | split("/") | map(@uri | gsub("\\."; "%2E")) | join("/")'
 }
 
 encode_query() {
@@ -202,9 +204,15 @@ resolve_project() {
       request_error "The API key can't read entries. Use a key with r or rw access."
     fi
   elif [[ $STATUS == 404 && -n ${CTX_PROJECT:-} ]]; then
-    # A server older than ContextY'all 1.1.0 has no /v1/whoami. Carry on with
-    # the project as given.
-    :
+    # A server older than ContextY'all 1.1.0 has no /v1/whoami. It answers a
+    # key for another project with the same 404 not_found as a missing entry,
+    # so check the project with a one-entry list first.
+    request "/v1/projects/$(encode_query "$CTX_PROJECT")/entries?limit=1"
+    if [[ $STATUS == 404 ]]; then
+      request_error "This API key doesn't belong to project '$CTX_PROJECT'."
+    elif [[ $STATUS != 200 ]]; then
+      fail_status "check the project"
+    fi
   elif [[ $STATUS == 404 ]]; then
     request_error "This server has no /v1/whoami (it's older than ContextY'all 1.1.0), so set the project input."
   else
@@ -259,8 +267,9 @@ cmd_get() {
 
   if [[ -n ${CTX_SELECT:-} ]]; then
     local selected
-    if ! selected=$(jq -r "[$CTX_SELECT] | if length == 1 then (.[0] | if type == \"string\" then . else tojson end) else tojson end" "$tmp/body" 2>"$tmp/jq-err"); then
-      request_error "select failed on '$CTX_KEY': $(head -n 1 "$tmp/jq-err"). It needs a JSON body."
+    # jq's error text can quote the body, so it's never printed.
+    if ! selected=$(jq -r "[$CTX_SELECT] | if length == 1 then (.[0] | if type == \"string\" then . else tojson end) else tojson end" "$tmp/body" 2>/dev/null); then
+      request_error "select failed on '$CTX_KEY': the body isn't JSON, the filter is invalid, or it failed on this body."
     fi
     if ((${#selected} > MAX_OUTPUT_BYTES)); then
       warning "The select result is over $MAX_OUTPUT_BYTES bytes, so the selected output was left empty."

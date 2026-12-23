@@ -24,6 +24,7 @@ put('roadmap', 'text/markdown; charset=utf-8', '# Roadmap\n\n- Ship get and list
 for (let n = 1; n <= 5; n++) put(`prs/${n}`, 'application/json', JSON.stringify({ number: n, status: n % 2 ? 'open' : 'merged', labels: ['ci'] }));
 put('big', 'text/plain; charset=utf-8', 'x'.repeat(70000));
 put('spaced key/50% off', 'application/json', '"quoted string"');
+put('dots/.', 'text/plain; charset=utf-8', 'dot ok');
 put('notes', 'text/plain; charset=utf-8', '::error::not a real error\nsecond line\n');
 for (const k of ['flaky', 'limited', 'broken']) put(k, 'text/plain; charset=utf-8', `${k} ok`);
 
@@ -47,17 +48,20 @@ function meta(e) {
 
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
+  // WHATWG URL resolves %2E segments as dots; Express (and so ContextY'all)
+  // doesn't, so match routes on the raw path.
+  const pathname = req.url.split('?')[0];
   const auth = /^Bearer (.+)$/.exec(req.headers.authorization || '');
   const key = auth && keys[auth[1]];
   if (!auth) return send(res, 401, { error: 'missing_token' });
   if (!key) return send(res, 401, { error: 'invalid_token' });
 
-  if (url.pathname === '/v1/whoami') {
+  if (pathname === '/v1/whoami') {
     if (process.env.MOCK_NO_WHOAMI) return send(res, 404, { error: 'not_found' });
     return send(res, 200, { id: 'abc', project: key.project, kind: 'consumer', scopes: key.scopes, label: 'test' });
   }
 
-  const m = /^\/v1\/projects\/([^/]+)\/entries(?:\/(.+))?$/.exec(url.pathname);
+  const m = /^\/v1\/projects\/([^/]+)\/entries(?:\/(.+))?$/.exec(pathname);
   if (!m) return send(res, 404, { error: 'not_found' });
   if (decodeURIComponent(m[1]) !== key.project) return send(res, 404, { error: 'not_found' });
   if (!key.scopes.includes('entries:read')) return send(res, 403, { error: 'insufficient_scope', required: 'entries:read' });

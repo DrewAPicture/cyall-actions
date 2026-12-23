@@ -116,12 +116,21 @@ run get CTX_API_KEY=key-r CTX_KEY=roadmap CTX_SELECT=.status
 check "get select on text: exit" "$code" 0
 check "get select on text: ok" "$(out ok)" false
 check_log "get select on text: warns" '^::warning::select failed'
+check_no_log "get select on text: body not in the warning" 'Roadmap|Ship get'
+run get CTX_API_KEY=key-r CTX_KEY=prs/2 'CTX_SELECT=.status | tonumber'
+check "get select error: ok" "$(out ok)" false
+check_no_log "get select error: jq's quote of the body not printed" 'merged'
 
 run get CTX_API_KEY=key-r CTX_KEY=prs/3 CTX_META=true CTX_SELECT=.version
 check "get meta: version" "$(out selected)" 1
 
 run get CTX_API_KEY=key-r "CTX_KEY=spaced key/50% off"
 check "get: key with spaces and %" "$(out value)" '"quoted string"'
+
+run get CTX_API_KEY=key-r CTX_KEY=prs/../roadmap
+check "get dot segments: not resolved by curl" "$(out found)" false
+run get CTX_API_KEY=key-r CTX_KEY=dots/.
+check "get dot segment key: read as is" "$(out value)" "dot ok"
 
 run get CTX_API_KEY=key-r CTX_KEY=notes
 check "get: body with a workflow command" "$(out value)" $'::error::not a real error\nsecond line'
@@ -188,6 +197,12 @@ check "old server, no project: ok" "$(out ok)" false
 check_log "old server, no project: message" 'set the project input'
 run get CTX_API_KEY=key-r CTX_PROJECT=demo CTX_KEY=roadmap CTX_HOST="$OLD_HOST"
 check "old server with project: found" "$(out found)" true
+run get CTX_API_KEY=key-other CTX_PROJECT=demo CTX_KEY=roadmap CTX_HOST="$OLD_HOST"
+check "old server, other project: ok" "$(out ok)" false
+check "old server, other project: not reported as missing" "$(out found)" false
+check_log "old server, other project: message" "doesn't belong to project 'demo'"
+run list CTX_API_KEY=key-r CTX_PROJECT=demo CTX_PREFIX=prs/ CTX_HOST="$OLD_HOST"
+check "old server list with project: count" "$(out count)" 5
 
 run get CTX_API_KEY=key-r CTX_KEY=roadmap CTX_HOST=http://example.com
 check "plain http to another host: exit" "$code" 1
