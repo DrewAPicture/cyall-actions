@@ -113,8 +113,11 @@ jobs:
       - name: Build ContextY'all
         working-directory: .server
         run: |
-          npm ci
-          # Compiler errors quote the private source, so keep them out of the log.
+          # Install and compiler output can name or quote the private source, so keep it out of the log.
+          if ! npm ci --no-audit --no-fund >/dev/null 2>&1; then
+            echo "::error::Installing ContextY'all's dependencies failed. Run npm ci locally at the pinned commit to see why."
+            exit 1
+          fi
           if ! npm run build >/dev/null 2>&1; then
             echo "::error::Building ContextY'all failed. Build it locally at the pinned commit to see why."
             exit 1
