@@ -127,7 +127,7 @@ Lists entries, sorted by key. Each entry's metadata is `key`, `contentType`, `ve
 
 ## Versioning
 
-Releases are exact semver tags with no `v` prefix (`1.0.0`, `1.1.0`, ...). There is no moving major tag. Pin each action to the **full commit SHA** of a release tag, with the tag in a comment, as in the examples. A pinned SHA can't change under you, and Dependabot's `github-actions` updates can propose new releases.
+Releases are exact semver tags with no `v` prefix (`1.0.0`, `1.1.0`, ...). There is no moving major tag. Pin each action to the **full commit SHA** of a release tag, with the tag in a comment, as in the examples. A pinned SHA can't change under you, and Dependabot's `github-actions` updates can propose new releases. Each release's changes are in [CHANGELOG.md](CHANGELOG.md) and its GitHub release notes.
 
 ## License
 

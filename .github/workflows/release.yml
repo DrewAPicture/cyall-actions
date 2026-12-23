@@ -1,0 +1,178 @@
+name: Release
+
+# Ships a release of the actions. Two ways in:
+#
+# - Merging a release PR (release/x.y.z into main; see
+#   .claude/skills/release/SKILL.md). The job checks that CHANGELOG.md's top
+#   section names the same version, tags the merge commit x.y.z and creates
+#   the GitHub release vx.y.z with the notes from between the markers in the
+#   PR body.
+# - Pushing an x.y.z tag on main by hand, for recovery. The release gets
+#   GitHub's generated notes.
+#
+# There's nothing to build or deploy: callers pin the release's commit SHA.
+# A tag pushed by this job doesn't start the workflow again (GitHub doesn't
+# trigger workflows from GITHUB_TOKEN), so each release runs once.
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+  push:
+    tags: ["[0-9]+.[0-9]+.[0-9]+*"]
+
+permissions:
+  contents: read
+
+jobs:
+  # Tests run in their own job, with a read-only token and no secrets, so
+  # test code never shares a runner with the release credentials.
+  test:
+    if: >-
+      github.event_name == 'push' ||
+      (github.event.pull_request.merged == true &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       startsWith(github.event.pull_request.head.ref, 'release/'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: test/run.sh
+
+  release:
+    needs: test
+    # A release branch must live in this repository: a fork's release/* PR
+    # never releases.
+    if: >-
+      github.event_name == 'push' ||
+      (github.event.pull_request.merged == true &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       startsWith(github.event.pull_request.head.ref, 'release/'))
+    # Concurrency is on the job, not the workflow: every closed PR starts a
+    # run whose job is skipped, and a workflow-level group would let those
+    # cancel a release waiting its turn. Skipped jobs never join the group.
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # create the tag and the release
+    env:
+      EVENT: ${{ github.event_name }}
+      BRANCH: ${{ github.event.pull_request.head.ref }}
+      MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+      PR_BODY: ${{ github.event.pull_request.body }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The merge commit for a release PR, the tagged commit for a tag.
+          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+          fetch-depth: 0
+          # Keep the write token out of .git/config. Only the steps that tag
+          # and release get a token, through their own env.
+          persist-credentials: false
+
+      - name: Work out the version
+        id: version
+        run: |
+          semver='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
+          if [ "$EVENT" = pull_request ]; then
+            version="${BRANCH#release/}"
+            if ! [[ "$version" =~ $semver ]]; then
+              echo "::error::Release branch $BRANCH doesn't name an x.y.z version." >&2
+              exit 1
+            fi
+            top="$(sed -n 's/^## \[\{0,1\}\([^] ]*\)\]\{0,1\}.*/\1/p' CHANGELOG.md | head -1)"
+            if [ "$top" != "$version" ]; then
+              echo "::error::CHANGELOG.md's top section is '$top', but the release branch says $version." >&2
+              exit 1
+            fi
+            sha="$MERGE_SHA"
+          else
+            version="$GITHUB_REF_NAME"
+            if ! [[ "$version" =~ $semver ]]; then
+              echo "::error::Tag $GITHUB_REF_NAME isn't x.y.z." >&2
+              exit 1
+            fi
+            git fetch --no-tags origin main
+            if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+              echo "::error::Tag $GITHUB_REF_NAME isn't on main; refusing to release it." >&2
+              exit 1
+            fi
+            sha="$GITHUB_SHA"
+          fi
+          prerelease=false
+          if [[ "$version" == *-* ]]; then prerelease=true; fi
+          {
+            echo "version=$version"
+            echo "sha=$sha"
+            echo "prerelease=$prerelease"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Release notes from the PR
+        if: github.event_name == 'pull_request'
+        run: |
+          printf '%s\n' "$PR_BODY" | tr -d '\r' | awk '
+            /<!-- release-notes:end -->/ { keep = 0 }
+            keep { print }
+            /<!-- release-notes:start -->/ { keep = 1 }
+          ' > "$RUNNER_TEMP/notes.md"
+          if ! grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md"; then
+            echo "::warning::No release notes between the markers in the PR body; the release gets GitHub's generated notes instead." >&2
+            rm "$RUNNER_TEMP/notes.md"
+          fi
+
+      - name: Tag the merge commit
+        if: github.event_name == 'pull_request'
+        env:
+          TAG: ${{ steps.version.outputs.version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # A re-run finds the tag already there; it must be on this commit.
+          if existing="$(git rev-parse -q --verify "refs/tags/$TAG^{commit}")"; then
+            if [ "$existing" != "$MERGE_SHA" ]; then
+              echo "::error::Tag $TAG already exists, on $existing, not $MERGE_SHA." >&2
+              exit 1
+            fi
+            echo "Tag $TAG is already on $MERGE_SHA."
+          else
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f ref="refs/tags/$TAG" -f sha="$MERGE_SHA" --silent
+          fi
+
+      - name: Create the GitHub release
+        env:
+          TAG: ${{ steps.version.outputs.version }}
+          SHA: ${{ steps.version.outputs.sha }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # A re-run after the release was created has nothing left to do.
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --silent 2>/dev/null; then
+            echo "Release $TAG already exists."
+            exit 0
+          fi
+          # Creating a release on an existing tag ignores target_commitish, so
+          # check the tag is on the commit this run is releasing.
+          tagged="$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)"
+          if [ "$tagged" != "$SHA" ]; then
+            echo "::error::Tag $TAG is on $tagged, not $SHA." >&2
+            exit 1
+          fi
+          args=(-f tag_name="$TAG" -f name="v$TAG" -F prerelease="$PRERELEASE")
+          if [ -f "$RUNNER_TEMP/notes.md" ]; then
+            args+=(-F body=@"$RUNNER_TEMP/notes.md")
+          else
+            args+=(-F generate_release_notes=true)
+          fi
+          # A prerelease never becomes "latest".
+          if [ "$PRERELEASE" = true ]; then args+=(-f make_latest=false); fi
+          url="$(gh api --method POST "repos/$GITHUB_REPOSITORY/releases" "${args[@]}" --jq .html_url)"
+          echo "Released $url"
+          echo "Released [v$TAG]($url)." >> "$GITHUB_STEP_SUMMARY"
