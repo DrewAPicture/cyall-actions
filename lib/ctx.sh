@@ -101,8 +101,9 @@ check_common() {
 # --- HTTP -----------------------------------------------------------------------
 
 # Percent-encode each /-separated segment of an entry key, keeping the slashes.
-# Dots are encoded too: curl would otherwise resolve a "." or ".." segment
-# and read a different path (a/../roadmap would read roadmap).
+# Dots are encoded too, and request() passes --path-as-is: some curl builds
+# decode %2E and would otherwise resolve a "." or ".." segment and read a
+# different path (a/../roadmap would read roadmap).
 encode_key() {
   jq -rn --arg k "$1" '$k | split("/") | map(@uri | gsub("\\."; "%2E")) | join("/")'
 }
@@ -124,7 +125,7 @@ request() {
   fi
   while :; do
     STATUS=$(curl -sS --proto '=https,http' --connect-timeout 10 --max-time 60 \
-      --max-filesize "$CURL_MAX_BYTES" \
+      --path-as-is --max-filesize "$CURL_MAX_BYTES" \
       -H @"$tmp/auth" -H 'Accept: */*' -H 'User-Agent: cyall-actions' \
       -o "$tmp/body" -D "$tmp/headers" -w '%{http_code}' \
       "$CTX_HOST$path" 2>"$tmp/curl-err") || STATUS=000
