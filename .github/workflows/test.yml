@@ -6,6 +6,12 @@ name: Test
 #   integration: boots a real ContextY'all (pinned release) against a
 #                throwaway MySQL, seeds it through the admin API, and runs the
 #                get and list actions as a caller would, with uses: ./get.
+#
+# The ContextY'all repository is private. The integration job checks it out
+# with a read-only deploy key in the CONTEXTYALL_DEPLOY_KEY secret, which
+# pull requests from forks and Dependabot don't get, so the job is skipped
+# for them. This repository's logs are public and the server's code isn't,
+# so the job never prints the server's build output or logs.
 
 on:
   pull_request:
@@ -36,7 +42,34 @@ jobs:
           node-version: 22
       - run: test/run.sh
 
+  # Decides whether the integration job can run. Runs that can't receive
+  # secrets skip it; any other run without the deploy key fails, so a missing
+  # or deleted secret doesn't quietly turn the job off.
+  integration-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
+    steps:
+      - id: gate
+        env:
+          HAS_KEY: ${{ secrets.CONTEXTYALL_DEPLOY_KEY != '' }}
+          FROM_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          if [ "$HAS_KEY" = true ]; then
+            echo "run=true" >>"$GITHUB_OUTPUT"
+          elif [ "$FROM_FORK" = true ] || [ "$ACTOR" = "dependabot[bot]" ]; then
+            echo "::notice::Skipping the integration tests: this run doesn't get secrets, so it can't check out ContextY'all."
+            echo "run=false" >>"$GITHUB_OUTPUT"
+          else
+            echo "::error::The CONTEXTYALL_DEPLOY_KEY secret is missing, so the integration tests can't check out ContextY'all. See the comment at the top of test.yml."
+            exit 1
+          fi
+
   integration:
+    needs: integration-gate
+    if: needs.integration-gate.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
@@ -68,6 +101,7 @@ jobs:
           repository: DrewAPicture/contextyall
           ref: 2008baa8d9140986b9a0d73cc378a4d11826f199 # 1.1.0
           path: .server
+          ssh-key: ${{ secrets.CONTEXTYALL_DEPLOY_KEY }}
           persist-credentials: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -80,7 +114,11 @@ jobs:
         working-directory: .server
         run: |
           npm ci
-          npm run build
+          # Compiler errors quote the private source, so keep them out of the log.
+          if ! npm run build >/dev/null 2>&1; then
+            echo "::error::Building ContextY'all failed. Build it locally at the pinned commit to see why."
+            exit 1
+          fi
 
       - name: Start ContextY'all
         working-directory: .server
@@ -97,13 +135,13 @@ jobs:
           token=$(openssl rand -hex 32)
           echo "::add-mask::$token"
           echo "ADMIN_TOKEN=$token" >>"$GITHUB_ENV"
-          ADMIN_TOKEN=$token nohup npm start >"$RUNNER_TEMP/server.log" 2>&1 &
+          ADMIN_TOKEN=$token nohup npm start >/dev/null 2>&1 &
           for _ in $(seq 60); do
             if curl -fsS "$CTX_HOST/health" >/dev/null 2>&1; then exit 0; fi
             sleep 1
           done
-          echo "::error::ContextY'all didn't become healthy."
-          cat "$RUNNER_TEMP/server.log"
+          # The server log isn't printed: it can quote the private source.
+          echo "::error::ContextY'all didn't become healthy. Run it locally at the pinned commit to see why."
           exit 1
 
       - name: Seed projects, keys and entries
@@ -284,7 +322,3 @@ jobs:
           check "list after keys" "$AFTER_KEYS" '["prs/3","prs/4"]'
           check "list after next" "$AFTER_NEXT" prs/4
           exit "$fail"
-
-      - name: Server log
-        if: failure()
-        run: cat "$RUNNER_TEMP/server.log"

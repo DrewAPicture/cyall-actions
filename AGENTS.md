@@ -1,13 +1,13 @@
 # AGENTS.md
 
-Agent-facing context for `cyall-actions`: GitHub composite actions that read entries from a [ContextY'all](https://github.com/DrewAPicture/contextyall) project in CI.
+Agent-facing context for `cyall-actions`: GitHub composite actions that read entries from a [ContextY'all](https://contextyall.dev) project in CI.
 
 ## What's here
 
 - `get/action.yml`, `list/action.yml`: the composite actions. Each is one `run:` step that calls `lib/ctx.sh` with its inputs passed as `CTX_*` environment variables.
 - `lib/ctx.sh`: all the logic (requests, retries, masking, error messages, outputs). Composite actions can load a file next to them through `$GITHUB_ACTION_PATH`, so a caller's pinned SHA always runs the matching script.
 - `test/run.sh` + `test/mock-server.mjs`: script tests against a mock API. Run `test/run.sh` locally (needs bash, curl, jq, Node).
-- `.github/workflows/test.yml`: the script tests on Linux and macOS, plus an integration job that boots a pinned ContextY'all release against a throwaway MySQL and runs the actions with `uses: ./get`.
+- `.github/workflows/test.yml`: the script tests on Linux and macOS, plus an integration job that boots a pinned ContextY'all release against a throwaway MySQL and runs the actions with `uses: ./get`. ContextY'all's repo is private: the job checks it out with a read-only deploy key (the `CONTEXTYALL_DEPLOY_KEY` secret), skips runs that get no secrets (forks, Dependabot), and must never print the server's source, build output or logs, since this repo's logs are public.
 - `.github/workflows/release.yml`: tags and releases a merged `release/x.y.z` PR (see Releasing).
 - `CHANGELOG.md`: one section per release; the release workflow checks the top one matches the version.
 - `.github/workflows/lint.yml`: actionlint (with shellcheck over every `run:` block) and shellcheck over the scripts.

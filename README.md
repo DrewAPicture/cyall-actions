@@ -1,6 +1,6 @@
 # cyall-actions
 
-GitHub composite actions that read entries from a [ContextY'all](https://github.com/DrewAPicture/contextyall) project in your workflows: fetch a project's roadmap into a job that runs an agent, check a flag before a deploy, or list recent entries into a job summary.
+GitHub composite actions that read entries from a [ContextY'all](https://contextyall.dev) project in your workflows: fetch a project's roadmap into a job that runs an agent, check a flag before a deploy, or list recent entries into a job summary.
 
 | Action | What it does |
 | --- | --- |
