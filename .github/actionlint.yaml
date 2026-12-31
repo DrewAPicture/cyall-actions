@@ -1,0 +1,4 @@
+# Runner labels this actionlint version doesn't know yet. Delete once it does.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04
