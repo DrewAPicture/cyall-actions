@@ -70,24 +70,9 @@ jobs:
   integration:
     needs: integration-gate
     if: needs.integration-gate.outputs.run == 'true'
-    runs-on: ubuntu-latest
+    # Not ubuntu-latest: a new image could move the tests to another MySQL series.
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
-    services:
-      mysql:
-        # Docker Hub rate-limits anonymous pulls from shared runners; ECR Public mirrors the official image.
-        image: public.ecr.aws/docker/library/mysql:8.4
-        env:
-          MYSQL_DATABASE: contextyall
-          MYSQL_USER: ctx
-          MYSQL_PASSWORD: ctx
-          MYSQL_ROOT_PASSWORD: root
-        ports:
-          - 3306:3306
-        options: >-
-          --health-cmd="mysqladmin ping -h 127.0.0.1"
-          --health-interval=5s
-          --health-timeout=5s
-          --health-retries=20
     env:
       CTX_HOST: http://localhost:3000
     steps:
@@ -109,6 +94,20 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: .server/package-lock.json
+
+      - name: Start MySQL
+        # The runner image ships MySQL 8.4, stopped. Using it means the job
+        # downloads no database image, so no registry's pull limit can fail it.
+        env:
+          MYSQL_PWD: root # the image's documented root password
+        run: |
+          sudo systemctl start mysql.service
+          mysql --user=root <<'SQL'
+          SELECT VERSION();
+          CREATE DATABASE contextyall;
+          CREATE USER 'ctx'@'%' IDENTIFIED BY 'ctx';
+          GRANT ALL ON contextyall.* TO 'ctx'@'%';
+          SQL
 
       - name: Build ContextY'all
         working-directory: .server
